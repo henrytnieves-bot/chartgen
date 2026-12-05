@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> None:
 
     b = sub.add_parser("build", help="separate, align and featurise downloaded packages")
     b.add_argument("--limit", type=int)
+    b.add_argument("--shard", default="0/1", help="i/n: process every n-th package, starting at i")
 
     t = sub.add_parser("train", help="supervised pretraining (imitation of human charts)")
     t.add_argument("--epochs", type=int, default=30)
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--lr", type=float, default=3e-4)
     t.add_argument("--no-adtof-init", action="store_true")
     t.add_argument("--out", default="sft.pt")
+    t.add_argument("--resume", action="store_true", help="continue from the last completed epoch")
 
     r = sub.add_parser("rl", help="GRPO fine-tuning of the SFT model")
     r.add_argument("--init", default="sft.pt")
@@ -48,6 +50,10 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--out", type=Path, default=Path("songs"))
     c.add_argument("--ckpt", default="rl.pt")
     c.add_argument("--baseline", action="store_true", help="use the heuristic pipeline, no learned model")
+    c.add_argument("--no-post", action="store_true", help="skip the post-processing stages (ghost snares, hat/ride patterns, playability)")
+    c.add_argument("--folder-name", help="output folder name (default '<artist> - <title>')")
+    c.add_argument("--artist", help="override the artist")
+    c.add_argument("--song-name", help="override the song title in notes.chart / song.ini")
 
     a = ap.parse_args(argv)
 
@@ -62,11 +68,13 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "build":
         from .dataset import build
 
-        build(limit=a.limit)
+        i, n = map(int, a.shard.split("/"))
+        build(limit=a.limit, shard=(i, n))
     elif a.cmd == "train":
         from .train_sft import train
 
-        train(epochs=a.epochs, batch=a.batch, lr=a.lr, adtof_init=not a.no_adtof_init, out=a.out)
+        train(epochs=a.epochs, batch=a.batch, lr=a.lr, adtof_init=not a.no_adtof_init, out=a.out,
+              resume=a.resume)
     elif a.cmd == "rl":
         from .rl import train_rl
 
@@ -79,7 +87,8 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "chart":
         from .infer import chart_song
 
-        print(chart_song(a.audio, a.out, ckpt=None if a.baseline else a.ckpt))
+        print(chart_song(a.audio, a.out, ckpt=None if a.baseline else a.ckpt, post=not a.no_post,
+                         folder_name=a.folder_name, artist=a.artist, song_name=a.song_name))
 
 
 if __name__ == "__main__":

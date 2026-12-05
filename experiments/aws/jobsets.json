@@ -1,0 +1,37 @@
+{
+ "w4a": {
+  "conc": 1,
+  "cmds": [
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 4 --seed 0"
+  ]
+ },
+ "w4b": {
+  "conc": 1,
+  "cmds": [
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 4 --seed 1"
+  ]
+ },
+ "small": {
+  "conc": 9,
+  "cmds": [
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 2 --seed 0",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 2 --seed 1",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 1 --seed 0",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 1 --seed 1",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 0.5 --seed 0",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 0.5 --seed 1",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 0.25 --seed 0",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 0.25 --seed 1",
+   "train_size_aws.py --data {DATA}/size --out {OUT}/size --steps 20000 --amp --w 1 --seed 0 --adtof"
+  ]
+ },
+ "fitx": {
+  "conc": 4,
+  "cmds": [
+   "train_fit_aws.py --data {DATA}/fit --out {OUT}/fit --lr 5e-4 E --steps 3000",
+   "train_fit_aws.py --data {DATA}/fit --out {OUT}/fit --lr 5e-4 D --wmul 4 --tag 4 --steps 6000 --amp",
+   "train_fit_aws.py --data {DATA}/fit --out {OUT}/fit --lr 5e-4 A --tag long --steps 18000 --eval_every 1800 --amp",
+   "train_fit_aws.py --data {DATA}/fit --out {OUT}/fit --lr 5e-4 D --tag long --steps 18000 --eval_every 1800 --amp"
+  ]
+ }
+}

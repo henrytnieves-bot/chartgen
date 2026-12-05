@@ -75,8 +75,16 @@ class DrumPolicy(nn.Module):
 def save(model: DrumPolicy, name: str, extra: dict | None = None) -> Path:
     config.ensure_dirs()
     p = Path(name) if "/" in name else config.CHECKPOINT_DIR / name
-    torch.save({"state_dict": model.state_dict(), **(extra or {})}, p)
+    atomic_save({"state_dict": model.state_dict(), **(extra or {})}, p)
     return p
+
+
+def atomic_save(obj, p: Path) -> None:
+    """Write then rename, so an interrupted write (e.g. the data drive dropping out)
+    never leaves a truncated checkpoint behind."""
+    tmp = p.with_name(p.name + ".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(p)
 
 
 def load(name: str, device: str = "cpu") -> tuple[DrumPolicy, dict]:

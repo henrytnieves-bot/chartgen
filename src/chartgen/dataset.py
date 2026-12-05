@@ -23,6 +23,8 @@ from .labels import N_CLASSES, Pad
 from .sng import SngPackage
 
 INDEX = config.PROCESSED_DIR / "index.jsonl"
+VAL_FROZEN = config.DATA_ROOT / "val_frozen.json"
+MAX_SONG_SECONDS = 15 * 60
 
 
 def _done_md5s() -> set[str]:
@@ -57,6 +59,11 @@ def process_package(sng_path: Path, chart_meta: dict | None = None, keep_stem: b
         rec["stems"] = [s.stem.lower() for s in stems]
         mix_path = audio.mix_to_wav(stems, work / "mix.wav")
         mix = audio.load_audio(mix_path)
+        dur = mix.shape[-1] / config.SAMPLE_RATE
+        if dur > MAX_SONG_SECONDS:
+            # Demucs keeps 4 full-length stereo stems in memory (~6 GB for a 69-min medley); skip such outliers
+            rec.update(status="too_long", seconds=round(dur))
+            return rec
         sep = audio.separate(mix)
         drums_mono = sep["drums"].mean(0)
 
@@ -100,25 +107,49 @@ def process_package(sng_path: Path, chart_meta: dict | None = None, keep_stem: b
         shutil.rmtree(work, ignore_errors=True)
 
 
-def build(limit: int | None = None, log=print) -> None:
+def build(limit: int | None = None, shard: tuple[int, int] = (0, 1), log=print) -> None:
+    """Process every downloaded package not yet in the index.
+
+    shard=(i, n): this process takes every n-th package, so n builds can run side by side.
+    A package that was in flight when its process died (e.g. killed for memory) is recorded
+    as status "crashed" on the next start instead of being retried forever.
+    """
+    import os
+
     from .enchor import load_manifest
 
     config.ensure_dirs()
     meta = {c["md5"]: c for c in load_manifest()}
+    i_sh, n_sh = shard
+    inflight = config.DATA_ROOT / "tmp" / f"build_inflight_{i_sh}of{n_sh}"
+    inflight.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(INDEX, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+
+    def write(rec: dict) -> None:  # one write() per line: safe with several appending processes
+        os.write(fd, (json.dumps(rec) + "\n").encode())
+
+    if inflight.exists():
+        md5 = inflight.read_text().strip()
+        if md5 and md5 not in _done_md5s():
+            write({"md5": md5, "status": "crashed"})
+            log(f"{md5} was in flight when the last build died; marked crashed")
+        inflight.unlink()
     done = _done_md5s()
-    todo = sorted(p for p in config.RAW_DIR.glob("*.sng") if p.stem not in done)
+    # shard by md5 (stable), not by list position, which shifts as other shards finish packages
+    todo = sorted(p for p in config.RAW_DIR.glob("*.sng") if p.stem not in done and int(p.stem, 16) % n_sh == i_sh)
     if limit:
         todo = todo[:limit]
-    with INDEX.open("a") as idx:
-        for i, p in enumerate(todo):
-            t0 = time.time()
-            rec = process_package(p, meta.get(p.stem))
-            idx.write(json.dumps(rec) + "\n")
-            idx.flush()
-            s = rec.get("sync", {})
-            log(f"[{i + 1}/{len(todo)}] {rec['status']:<16} {rec.get('artist')} - {rec.get('name')} "
-                f"hit={s.get('hit_rate', 0):.2f} off={s.get('offset', 0):+.3f}s drift={s.get('drift', 0):.3f} "
-                f"({time.time() - t0:.0f}s){'  ' + rec['error'] if 'error' in rec else ''}")
+    for i, p in enumerate(todo):
+        t0 = time.time()
+        inflight.write_text(p.stem)
+        rec = process_package(p, meta.get(p.stem))
+        write(rec)
+        inflight.unlink()
+        s = rec.get("sync", {})
+        log(f"[{i + 1}/{len(todo)}] {rec['status']:<16} {rec.get('artist')} - {rec.get('name')} "
+            f"hit={s.get('hit_rate', 0):.2f} off={s.get('offset', 0):+.3f}s drift={s.get('drift', 0):.3f} "
+            f"({time.time() - t0:.0f}s){'  ' + rec['error'] if 'error' in rec else ''}")
+    os.close(fd)
 
 
 # ---------------------------------------------------------------- torch dataset
@@ -129,7 +160,16 @@ def ok_records() -> list[dict]:
 
 
 def split_records(recs: list[dict], val_frac: float = 0.08, seed: int = 0) -> tuple[list[dict], list[dict]]:
-    """Split by song group so no song appears in both train and val."""
+    """Split by song group so no song appears in both train and val.
+
+    If $DATA_ROOT/val_frozen.json exists, its songs (and any other chart of the same song group)
+    are the val set and everything else is train, so adding data never reshuffles val.
+    """
+    if VAL_FROZEN.exists():
+        fz = json.loads(VAL_FROZEN.read_text())
+        md5s, gids = set(fz["md5"]), {g for g in fz["groupId"] if g is not None}
+        is_val = [r["md5"] in md5s or (r.get("groupId") is not None and r.get("groupId") in gids) for r in recs]
+        return ([r for r, v in zip(recs, is_val) if not v], [r for r, v in zip(recs, is_val) if v])
     groups = sorted({r.get("groupId") or r["md5"] for r in recs}, key=str)
     rng = np.random.default_rng(seed)
     rng.shuffle(groups)

@@ -15,7 +15,7 @@ from . import audio, config
 from .dataset import CropDataset, load_example, offset_bias, ok_records, split_records
 from .events import Events, class_counts, decode, lane_counts, micro_f1, playability_violations, prf
 from .labels import CLASS_NAMES, N_CLASSES
-from .model import DrumPolicy, save
+from .model import DrumPolicy, atomic_save, save
 
 POS_WEIGHT = 4.0
 THRESH_GRID = np.round(np.arange(0.10, 0.86, 0.05), 2)
@@ -86,7 +86,7 @@ def score(preds, thresholds) -> dict:
 
 
 def train(epochs: int = 30, batch: int = 16, lr: float = 3e-4, adtof_init: bool = True,
-          out: str = "sft.pt", log=print) -> None:
+          out: str = "sft.pt", resume: bool = False, log=print) -> None:
     device = audio.best_device()
     recs = ok_records()
     if len(recs) < 4:
@@ -104,14 +104,25 @@ def train(epochs: int = 30, batch: int = 16, lr: float = 3e-4, adtof_init: bool 
         opt, lambda s: min(1.0, s / 200) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, total)))))
     rng = np.random.default_rng(0)
 
-    # Zero-shot score of the ADTOF-initialised head, so training progress is measurable.
-    preds = predict_songs(model, va, bias, device)
-    th = tune_thresholds(preds)
-    best = score(preds, th)
-    log(f"epoch 0 (init) val {json.dumps(best)}")
-    save(model, out, {"thresholds": th, "bias": bias, "val": best, "stage": "sft"})
+    state_path = config.CHECKPOINT_DIR / f"{out}.state"
+    start = 1
+    if resume and state_path.exists():
+        st = torch.load(state_path, map_location="cpu", weights_only=False)
+        model.load_state_dict(st["model"])
+        opt.load_state_dict(st["opt"])
+        sched.load_state_dict(st["sched"])
+        rng.bit_generator.state = st["rng"]
+        best, start = st["best"], st["epoch"] + 1
+        log(f"resumed from epoch {st['epoch']} (best val f1 {best['f1']:.3f})")
+    else:
+        # Zero-shot score of the ADTOF-initialised head, so training progress is measurable.
+        preds = predict_songs(model, va, bias, device)
+        th = tune_thresholds(preds)
+        best = score(preds, th)
+        log(f"epoch 0 (init) val {json.dumps(best)}")
+        save(model, out, {"thresholds": th, "bias": bias, "val": best, "stage": "sft"})
 
-    for ep in range(1, epochs + 1):
+    for ep in range(start, epochs + 1):
         model.train()
         t0, run = time.time(), 0.0
         for i, (x, y, m) in enumerate(dl):
@@ -131,3 +142,5 @@ def train(epochs: int = 30, batch: int = 16, lr: float = 3e-4, adtof_init: bool 
             best = s
             save(model, out, {"thresholds": th, "bias": bias, "val": s, "stage": "sft", "epoch": ep})
             log(f"  saved {out} (f1 {s['f1']:.3f})")
+        atomic_save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                     "rng": rng.bit_generator.state, "best": best, "epoch": ep}, state_path)

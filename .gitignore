@@ -3,3 +3,26 @@ __pycache__/
 *.pyc
 songs/
 *.pt
+.DS_Store
+*.log
+*.nbi
+*.nbc
+# generated charts and song audio: never commit
+test_charts/
+*.mp3
+*.wav
+*.ogg
+*.opus
+*.flac
+*.sng
+*.npz
+*.npy
+*.ckpt
+*.th
+*.pth
+# corpus-derived index (chart hashes): local only
+experiments/aws/groups.json
+# per-machine settings for scripts/studio.sh
+scripts/studio.local.env
+# model weights: download from the GitHub release (see README)
+models/*.pt

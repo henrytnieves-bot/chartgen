@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import random
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import torch
 from . import config
 
 AUDIO_EXT = {".ogg", ".opus", ".mp3", ".wav", ".flac", ".m4a"}
+SEPARATE_SEED = 0
 SKIP_STEMS = {"preview", "crowd"}
 
 
@@ -79,7 +81,14 @@ def separate(wav: np.ndarray, sr: int = config.SAMPLE_RATE, model: str = "htdemu
              device: str | None = None) -> dict[str, np.ndarray]:
     """Demucs 4-stem separation -> {'drums','bass','other','vocals'} at `sr`."""
     sep = _separator(model, device or best_device())
-    _, stems = sep.separate_tensor(torch.from_numpy(wav), sr)
+    # Demucs draws its random time shifts from Python's global `random`; seed it (and restore the caller's state)
+    # so separating the same audio twice gives the same stems.
+    state = random.getstate()
+    random.seed(SEPARATE_SEED)
+    try:
+        _, stems = sep.separate_tensor(torch.from_numpy(wav), sr)
+    finally:
+        random.setstate(state)
     out = {}
     for k, v in stems.items():
         v = v.cpu().numpy()

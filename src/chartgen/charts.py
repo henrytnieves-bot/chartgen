@@ -253,10 +253,23 @@ def load_chart_folder(folder: Path, ini: dict[str, str], difficulty: str = "expe
 
 
 # ---------------------------------------------------------------- writing
+# Drum dynamics (same values as chartgen.post.NORMAL / GHOST / ACCENT).
+DYN_NORMAL, DYN_GHOST, DYN_ACCENT = 0, 1, 2
+
+
+def dyn_note(lane: int, dyn: int) -> int | None:
+    """.chart modifier note for a dynamics on `lane` (1 red .. 5): accent = 33 + lane (34..38), ghost = 39 + lane (40..44).
+    Source: GuitarGame_ChartFormats .chart Drums page; verified against the corpus (scripts snare_scan_dyn.py). Kick has none."""
+    if lane < 1 or dyn == DYN_NORMAL:
+        return None
+    return 33 + lane if dyn == DYN_ACCENT else 39 + lane
+
+
 @dataclass
 class TickNote:
     tick: int
     pad: Pad
+    dyn: int = DYN_NORMAL  # DYN_NORMAL / DYN_GHOST / DYN_ACCENT
 
 
 def write_dot_chart(
@@ -298,6 +311,9 @@ def write_dot_chart(
             by_tick.setdefault(n.tick, []).append(f"N {lane} 0")
             if n.pad in (Pad.Y_CYM, Pad.B_CYM, Pad.G_CYM):
                 by_tick[n.tick].append(f"N {CHART_CYM_FLAG[lane]} 0")
+            m = dyn_note(lane, n.dyn)
+            if m is not None:
+                by_tick[n.tick].append(f"N {m} 0")
         if diff == "expert":
             for t in kick2x or []:
                 by_tick.setdefault(t, []).append("N 32 0")
